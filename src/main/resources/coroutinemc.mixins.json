@@ -8,6 +8,7 @@
     "ChunkMapEntityMixin",
     "BaseSpawnerMixin",
     "DistanceManagerMixin",
+    "EnchantingTableBlockEntityMixin",
     "NaturalSpawnerMixin",
     "CollectingNeighborUpdaterMixin",
     "EntityMixin",
