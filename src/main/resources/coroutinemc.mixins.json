@@ -16,6 +16,7 @@
     "EntitySectionStorageMixin",
     "EntityTickListMixin",
     "JitteredLinearRetryMixin",
+    "LevelChunkMixin",
     "LevelMixin",
     "LivingEntityMixin",
     "PersistentEntitySectionManagerAccessor",
