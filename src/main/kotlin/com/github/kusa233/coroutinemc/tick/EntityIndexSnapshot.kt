@@ -8,6 +8,7 @@ import net.minecraft.util.AbortableIterationConsumer
 import net.minecraft.util.Continuation
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.level.ChunkPos
+import net.minecraft.world.level.LevelHeightAccessor
 import net.minecraft.world.level.entity.EntitySection
 import net.minecraft.world.level.entity.EntitySectionStorage
 import net.minecraft.world.level.entity.EntityTypeTest
@@ -346,10 +347,10 @@ class EntityIndexSnapshot private constructor(
             } catch (_: Throwable) { null }
         }
 
-        private fun levelHeightAccessor(storage: EntitySectionStorage<Entity>): net.minecraft.world.level.LevelHeightAccessor? {
+        private fun levelHeightAccessor(storage: EntitySectionStorage<Entity>): LevelHeightAccessor? {
             val field = heightAccessorField ?: return null
             return try {
-                field.get(storage) as net.minecraft.world.level.LevelHeightAccessor
+                field.get(storage) as LevelHeightAccessor
             } catch (_: Throwable) { null }
         }
     }
