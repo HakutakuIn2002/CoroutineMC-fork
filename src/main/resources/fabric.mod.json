@@ -3,7 +3,7 @@
   "id": "coroutinemc",
   "version": "${version}",
   "name": "CoroutineMC",
-  "description": "A Minecraft optimization mod using coroutine",
+  "description": "CoroutineMC is a optimization mod, using Kotlin coroutine to schedule tickables.",
   "authors": [
     "cao-awa"
   ],
