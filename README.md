@@ -4,7 +4,7 @@
 
 CoroutineMC (CMC) is a Minecraft optimization mod. It schedules tickable work onto platform threads through Kotlin coroutines (`Dispatchers.Default`) to parallelize it, and bundles assorted detail optimizations on top — the "coroutine" in the name is history, not a scope statement.
 
-The core mechanism: CMC collects the world's entities and block entities, groups them by chunk, and ticks the groups concurrently, with the same strategy applied per dimension. Workers read the world through per-phase snapshots (chunks, the entity spatial index) and a phase-local block overlay; work that must stay on the server thread (entity tracker updates, chunk status changes) is queued and replayed at the phase barrier. Ideas are drawn from Folia and Leaves.
+The core mechanism: CMC collects the world's entities and block entities, distributes them evenly across its groups (count-balanced, the default), and ticks the groups concurrently, with the same strategy applied per dimension. Grouping by chunk (`atomic_chunk_tick`) and merging border-intersecting chunks (`neighbor_entity_tick`) are optional ordering modes — see the config section. Workers read the world through per-phase snapshots (chunks, the entity spatial index) and a phase-local block overlay; work that must stay on the server thread (entity tracker updates, chunk status changes) is queued and replayed at the phase barrier. Ideas are drawn from Folia and Leaves.
 
 CMC also builds caches and other detail optimizations.
 
@@ -23,7 +23,7 @@ Entities crammed into a 3x3 space, on an Intel Ultra 5 125H; entity-tick time on
 | Villagers | Vanilla 9.2ms / CMC 7ms | Vanilla 42.1ms / CMC 8.4ms* |
 | Pigs | N/A | Vanilla 23.5ms / CMC 7.6ms |
 
-\* measured with `atomic_chunk_tick: false` (dense chunks split across groups — see the config section). With `true` a dense pile serializes per chunk, closer to 22.4ms, in exchange for vanilla-exact intra-chunk ordering.
+\* measured with `atomic_chunk_tick: false` (the default; dense chunks split across groups — see the config section). With `true` a dense pile serializes per chunk, closer to 22.4ms, in exchange for vanilla-exact intra-chunk ordering.
 
 ## Commands
 
