@@ -2,79 +2,64 @@
 
 [English](README.md) | [中文](README_zh.md)
 
-CoroutineMC (CMC) is a Minecraft optimization mod, using Kotlin coroutine (Dispatchers.Default) to schedule some tickable to platform threads to achieve parallelization, but
-misc optimizations for details, the 'coroutine' naming not means only coroutine.
+CoroutineMC (CMC) is a Minecraft optimization mod. It schedules tickable work onto platform threads through Kotlin coroutines (`Dispatchers.Default`) to parallelize it, and bundles assorted detail optimizations on top — the "coroutine" in the name is history, not a scope statement.
 
-Primarily, CMC collect and grouped entities and block entities, then tick it by scheduler using Kotlin
-coroutine, make ticks parallel, a parallel strategy is also applied across multiple dimensions. some ideas are drawn from Folia and Leaves.
+The core mechanism: CMC collects the world's entities and block entities, groups them by chunk, and ticks the groups concurrently, with the same strategy applied per dimension. Workers read the world through per-phase snapshots (chunks, the entity spatial index) and a phase-local block overlay; work that must stay on the server thread (entity tracker updates, chunk status changes) is queued and replayed at the phase barrier. Ideas are drawn from Folia and Leaves.
 
-CMC also make caches and others.
+CMC also builds caches and other detail optimizations.
 
-## Compatible
+## Compatibility
 
-CMC is compatible to [Lithium](https://github.com/caffeinemc/lithium-fabric)
-and [C2ME](https://github.com/RelativityMC/C2ME-fabric), recommend use the newest version for CMC and other mods.
+CMC is compatible with [Lithium](https://github.com/caffeinemc/lithium-fabric) and [C2ME](https://github.com/RelativityMC/C2ME-fabric); use the newest versions of CMC and the other mods.
 
 ## Performance
 
-### Entities tick
+### Entity ticking
 
-Entities cramming in a 3x3 space, running on Intel Ultra 5 125H CPU, only entities tick time (not server total time).
+Entities crammed into a 3x3 space, on an Intel Ultra 5 125H; entity-tick time only (not total server time).
 
-| Type/Count | 450                         | 780                             |
-|------------|-----------------------------|---------------------------------|
-| Villagers  | Vanilla 9.2ms <br/> CMC 7ms | Vanilla 42.1ms <br/> CMC 8.4ms* |
-| Pig        | N/A                         | Vanilla 23.5ms <br/> CMC 7.6ms  |
+| Type / Count | 450 | 780 |
+|--------------|-----|-----|
+| Villagers | Vanilla 9.2ms / CMC 7ms | Vanilla 42.1ms / CMC 8.4ms* |
+| Pigs | N/A | Vanilla 23.5ms / CMC 7.6ms |
 
-\* measured with `atomic_chunk_tick: false` (dense chunks split across groups — see the
-config section). In the default `true` mode dense piles serialize per chunk, closer to
-22.4ms, in exchange for vanilla-exact intra-chunk ordering.
+\* measured with `atomic_chunk_tick: false` (dense chunks split across groups — see the config section). In the default `true` mode a dense pile serializes per chunk, closer to 22.4ms, in exchange for vanilla-exact intra-chunk ordering.
 
-## Command
+## Commands
 
-`/coroutinemc enabled <boolean>` used to toggle the mod enable status, false will auto disable all async feature, using
-vanilla tick.
+`/coroutinemc enabled <boolean>` toggles the mod; `false` disables every async feature and uses the vanilla tick.
 
-`/coroutinemc entities <boolean>` used to toggle the mod enable entities async ticking, vanilla tick will be used when
-false.
+`/coroutinemc entities <boolean>` toggles async entity ticking; the vanilla tick is used when `false`.
 
-`/coroutinemc block_entities <boolean>` used to toggle the mod enable block entities async ticking, vanilla tick will be
-used when false.
+`/coroutinemc block_entities <boolean>` toggles async block entity ticking; the vanilla tick is used when `false`.
 
-Bare `/coroutinemc` shows the current status, including the number of entity ticks dropped by
-concurrent-sort-race downgrades (the only silent behavior change this mod makes).
+`/coroutinemc neighbor_entity_tick <boolean>` toggles border-entity group merging (requires `atomic_chunk_tick`, see the config section).
+
+Bare `/coroutinemc` shows the current status, including the number of entity ticks dropped by concurrent-sort-race downgrades (the only silent behavior change this mod makes).
 
 ## Config
 
-`enabled` used to toggle mod enable status.
+`enabled` toggles the mod on/off.
 
-`coroutine_type` used to set which type coroutine will be used, default `default`, options: `default` and
-`main`, if you don't know what you're doing, then don't change it.
+`coroutine_type` selects the coroutine type, default `default`; options: `default` and `main`. If you don't know what you're doing, don't change it.
 
-`group_count` used to set group count, usually is `0` mean automatically set (2x CPU cores).
+`group_count` sets the number of parallel groups, usually `0`, meaning automatic (2x CPU cores).
 
-`async_entities` used to toggle the mod enable entities async ticking, vanilla tick will be used when false. default on.
+`async_entities` toggles async entity ticking; default on.
 
-`async_block_entities` used to toggle the mod enable block entities async ticking, vanilla tick will be used when false.
-default off: block entities routinely share mutable state across chunks (Create / Mekanism / AE2 networks, hopper
-chains) which CMC does not protect.
+`async_block_entities` toggles async block entity ticking; default off: block entities routinely share mutable state across chunks (Create / Mekanism / AE2 networks, hopper chains) which CMC does not protect.
 
-`atomic_chunk_tick` controls whether one chunk's entities always tick in one group. default `true` (recommended):
-same-chunk interactions (pushes, breeding, same-tile inventories) keep vanilla order, and a dense chunk (mob farm,
-item pile) becomes one oversized group — serialized like vanilla, less parallel. `false` splits dense chunks across
-groups (count-balanced) so every worker stays busy, at the cost of intra-chunk ordering: entities in the same chunk
-tick concurrently, their interaction order is no longer vanilla, and a worker can observe a neighbour's half-updated
-state mid-tick. Choose `false` only for farms where throughput matters more than ordering.
+`atomic_chunk_tick` controls whether one chunk's entities always tick in one group. Default `true` (recommended): same-chunk interactions (pushes, breeding, same-tile inventories) keep vanilla order, and a dense chunk (mob farm, item pile) becomes one oversized group — serialized like vanilla, less parallel. `false` splits dense chunks across groups (count-balanced) so every worker stays busy, at the cost of intra-chunk ordering: entities in the same chunk tick concurrently, their interaction order is no longer vanilla, and a worker can observe a neighbour's half-updated state mid-tick. Choose `false` only for farms where throughput matters more than ordering.
+
+`neighbor_entity_tick` (requires `atomic_chunk_tick`) merges chunks whose border entities' AABBs intersect into ONE tick group. Every pair of adjacent chunks sharing an intersecting entity pair is unioned — transitively, via connected components — and each resulting component ticks as a single unit, in vanilla order, so a worker never mutates a border neighbour while another worker is ticking it (the interaction class behind the cross-group crashes: a pufferfish stinging a zombie in the next chunk, flapping game events). Default `false`: dense border areas serialize into one group, slightly reducing parallelism.
 
 ## Notes
 
-- Tick order differs from vanilla at group boundaries: cross-chunk interactions resolve in a different order, so
-  replays and tick-by-tick recordings cannot be identical to vanilla. With `atomic_chunk_tick: false` order also
-  differs *within* a chunk. Use `/coroutinemc enabled false` when you need exact vanilla behavior.
-- The first 200 ticks after a level starts ticking run vanilla-serial (settle window) so login chunk streaming never
-  races worker snapshot reads.
+- Tick order differs from vanilla at group boundaries: cross-chunk interactions resolve in a different order, so replays and tick-by-tick recordings cannot be identical to vanilla. With `atomic_chunk_tick: false` order also differs *within* a chunk. Use `/coroutinemc enabled false` when you need exact vanilla behavior.
+- Cross-chunk border interactions are safe even without `neighbor_entity_tick`: every shared structure they touch (potion effects, combat tracking, game-event listener registries) is individually locked; the flag removes the concurrency instead of tolerating it.
+- The first 200 ticks after a level starts ticking run vanilla-serial (settle window) so login chunk streaming never races worker snapshot reads.
 - Chunk random ticks are not parallelized: vanilla 26.3 guards the shared level RNG with ThreadingDetector.
 
 # Loli count
 
-![](https://count.getloli.com/@@cao-awa.coroutinemc?name=%40cao-awa.coroutinemc&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto)
+![](https://count.getloli.com/@@cao-awa.coroutinemc?name=%40cao-awa.coroutinemc&padding=7&offset=0&align=top&scale=1&pixelized=1&darkmode=auto)
