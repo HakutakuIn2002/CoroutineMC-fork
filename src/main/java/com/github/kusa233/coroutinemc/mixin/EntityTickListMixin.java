@@ -7,6 +7,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.entity.EntityTickList;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -66,8 +67,7 @@ public abstract class EntityTickListMixin {
             // listener timers, game mode, spectator chunk move) that assume
             // main-thread access.
             List<Entity> grouped = new ArrayList<>(frozen.size());
-            for (int i = 0; i < frozen.size(); i++) {
-                Entity entity = frozen.get(i);
+            for (Entity entity : frozen) {
                 if (entity instanceof ServerPlayer) {
                     vanilla.accept(entity);
                 } else {
@@ -126,6 +126,7 @@ public abstract class EntityTickListMixin {
     }
 
     /** Verbatim replication of vanilla {@code ensureActiveIsNotIterated()}. */
+    @Unique
     private void coroutinemc$swapIfIterating() {
         if (this.iterated == this.active) {
             Int2ObjectMap<Entity> activeMap = this.active;
