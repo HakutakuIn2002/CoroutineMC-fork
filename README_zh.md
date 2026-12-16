@@ -51,7 +51,7 @@ CMC 兼容 [Lithium](https://github.com/caffeinemc/lithium-fabric) 与 [C2ME](ht
 
 `atomic_chunk_tick` 控制同一区块的实体是否始终在同一组内 tick。默认 `true`（推荐）：同区块交互（推挤、繁殖、同容器存取）保持原版顺序，而密集区块（刷怪塔、掉落物堆）会形成一个超大组——像原版一样串行，并行度较低。`false` 把密集区块按数量配平拆分到多组，让每个 worker 都忙起来，代价是区块内顺序：同区块实体并发 tick，交互顺序不再与原版一致，worker 还可能在 tick 中途观察到邻居实体更新到一半的状态。只有当吞吐比顺序更重要时（刷怪塔）才选择 `false`。
 
-`neighbor_entity_tick`（需要 `atomic_chunk_tick`）把边界实体 AABB 相交的区块合并进同一个 tick 组。任一对相邻区块只要存在 AABB 相交的实体对即被并入——经连通分量传递合并——每个连通分量作为单一单元按原版顺序 tick，因此 worker 不会在其它 worker 正在 tick 边界邻居时修改它（正是跨组崩溃的那类交互：河豚蜇到下一区块的僵尸、拍翅游戏事件）。默认 `false`：密集边界区域会串成一组，略微降低并行度。
+`neighbor_entity_tick`（需要 `atomic_chunk_tick`）把边界实体 AABB 相交的区块合并进同一个 tick 组。任一对相邻区块只要存在 AABB 相交的实体对即被并入——经连通分量传递合并——每个连通分量作为单一单元按原版顺序 tick，因此 worker 不会在其它 worker 正在 tick 边界邻居时修改它。默认 `false`：密集边界区域会串成一组，略微降低并行度。
 
 ## 注意事项
 
