@@ -35,7 +35,9 @@ Entities crammed into a 3x3 space, on an Intel Ultra 5 125H; entity-tick time on
 
 `/coroutinemc neighbor_entity_tick <boolean>` toggles border-entity group merging (requires `atomic_chunk_tick`, see the config section).
 
-Bare `/coroutinemc` shows the current status, including the number of entity ticks dropped by concurrent-sort-race downgrades (the only silent behavior change this mod makes).
+`/coroutinemc race_entity_retry <boolean>` toggles re-ticking entities whose tick was aborted by a concurrent sort race (see the config section).
+
+Bare `/coroutinemc` shows the current status, including the number of concurrent position sort races caught so far — each retried once while `race_entity_retry` is on (its default); a retry that races again is the only place a tick can still be silently dropped.
 
 ## Config
 
@@ -52,6 +54,8 @@ Bare `/coroutinemc` shows the current status, including the number of entity tic
 `atomic_chunk_tick` controls whether one chunk's entities always tick in one group. Default `false`: dense chunks are split across groups (count-balanced) so every worker stays busy, at the cost of intra-chunk ordering — entities in the same chunk tick concurrently, their interaction order is no longer vanilla, and a worker can observe a neighbour's half-updated state mid-tick; prefer this for farms where throughput matters more than ordering. `true` (recommended for correctness): same-chunk interactions (pushes, breeding, same-tile inventories) keep vanilla order, and a dense chunk (mob farm, item pile) becomes one oversized group — serialized like vanilla, less parallel. `neighbor_entity_tick` also requires this option.
 
 `neighbor_entity_tick` (requires `atomic_chunk_tick`) merges chunks whose border entities' AABBs intersect into ONE tick group. Every pair of adjacent chunks sharing an intersecting entity pair is unioned — transitively, via connected components — and each resulting component ticks as a single unit, in vanilla order, so a worker never mutates a border neighbour while another worker is ticking it. Default `false`: dense border areas serialize into one group, slightly reducing parallelism.
+
+`race_entity_retry` re-ticks an entity whose tick was aborted by a concurrent position sort race (TimSort's "Comparison method violates its general contract!" — another worker moved an entity while vanilla sorted live positions). Default ON: the aborted tick is retried once on the same worker, which usually settles the sort and completes the tick instead of silently dropping it; a retry that races again is dropped and counted in the bare `/coroutinemc` status. `false` restores the old drop-on-race behaviour.
 
 ## Notes
 

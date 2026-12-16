@@ -22,6 +22,7 @@ import net.minecraft.server.permissions.PermissionLevel
  * /coroutinemc block_entities <true|false>       async block entity ticking
  * /coroutinemc neighbor_entity_tick <true|false> merge border-intersecting entities
  *                                                into one group (needs atomic_chunk_tick)
+ * /coroutinemc race_entity_retry <true|false>    re-tick sort-race-aborted entities once
  * ```
  *
  * Every change takes effect immediately (the mixin gates are re-evaluated on
@@ -66,6 +67,14 @@ object CoroutineMCCommand {
                             .then(
                                 Commands.argument("value", BoolArgumentType.bool()).executes { context ->
                                     toggle(context, "neighbor_entity_tick", TickScheduler::setNeighborEntityTick)
+                                }
+                            )
+                    )
+                    .then(
+                        Commands.literal("race_entity_retry")
+                            .then(
+                                Commands.argument("value", BoolArgumentType.bool()).executes { context ->
+                                    toggle(context, "race_entity_retry", TickScheduler::setRaceEntityRetry)
                                 }
                             )
                     )
@@ -147,7 +156,7 @@ object CoroutineMCCommand {
         source.sendSuccess(
             {
                 Component.literal(
-                    "CoroutineMC: entity ticks dropped by sort races so far: ${TickScheduler.sortRaceCount}"
+                    "CoroutineMC: entity tick sort races so far (each retried once while race_entity_retry is on): ${TickScheduler.sortRaceCount}"
                 )
             },
             false

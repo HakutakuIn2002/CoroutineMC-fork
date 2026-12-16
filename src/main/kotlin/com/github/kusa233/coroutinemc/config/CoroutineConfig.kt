@@ -58,7 +58,17 @@ class CoroutineConfig(
      * per-chunk grouping. DEFAULT OFF: merged chunks tick sequentially in
      * one group, slightly reducing parallelism in dense border areas.
      */
-    var neighborEntityTick: Boolean
+    var neighborEntityTick: Boolean,
+    /**
+     * Re-ticks an entity whose tick was aborted by a concurrent position sort
+     * race (TimSort's "Comparison method violates its general contract!" —
+     * another worker moved an entity mid-sort). Default ON: the aborted tick
+     * is retried once on the same worker, which usually settles the sort and
+     * completes the tick instead of silently dropping it; a retry that races
+     * again is dropped and counted (bare /coroutinemc shows the count).
+     * `false` restores the old drop-on-race behaviour.
+     */
+    var raceEntityRetry: Boolean
 ) {
     fun typeKey(): String = when (type) {
         CoroutineType.MAIN -> "main"
@@ -74,6 +84,7 @@ class CoroutineConfig(
         obj.addProperty("async_block_entities", asyncBlockEntities)
         obj.addProperty("atomic_chunk_tick", atomicChunkTick)
         obj.addProperty("neighbor_entity_tick", neighborEntityTick)
+        obj.addProperty("race_entity_retry", raceEntityRetry)
         return obj
     }
 
@@ -127,7 +138,8 @@ class CoroutineConfig(
                 root.optBool("async_entities", root.optBool("tick_entities", true)),
                 root.optBool("async_block_entities", root.optBool("tick_block_entities", false)),
                 root.optBool("atomic_chunk_tick", false),
-                root.optBool("neighbor_entity_tick", false)
+                root.optBool("neighbor_entity_tick", false),
+                root.optBool("race_entity_retry", true)
             )
         }
 

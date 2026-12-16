@@ -35,7 +35,9 @@ CMC 兼容 [Lithium](https://github.com/caffeinemc/lithium-fabric) 与 [C2ME](ht
 
 `/coroutinemc neighbor_entity_tick <布尔值>` 切换边界实体组合并（需要 `atomic_chunk_tick`，见配置说明）。
 
-裸命令 `/coroutinemc` 显示当前状态，包括因并发排序竞争而降级丢弃的实体 tick 数量（本模组唯一一处静默行为变更）。
+`/coroutinemc race_entity_retry <布尔值>` 切换排序竞争降级实体的重 tick（见配置说明）。
+
+裸命令 `/coroutinemc` 显示当前状态，包括并发位置排序竞争的累计次数——`race_entity_retry` 开启（默认）时每次竞争都会重试一次；重试再次竞争才会静默丢弃该 tick（唯一残余的静默丢弃点）。
 
 ## 配置
 
@@ -52,6 +54,8 @@ CMC 兼容 [Lithium](https://github.com/caffeinemc/lithium-fabric) 与 [C2ME](ht
 `atomic_chunk_tick` 控制同一区块的实体是否始终在同一组内 tick。默认 `false`：密集区块按数量配平拆分到多组，让每个 worker 都忙起来，代价是区块内顺序——同区块实体并发 tick，交互顺序不再与原版一致，worker 还可能在 tick 中途观察到邻居实体更新到一半的状态；吞吐比顺序更重要时（刷怪塔）优先选择。`true`（正确性推荐）：同区块交互（推挤、繁殖、同容器存取）保持原版顺序，而密集区块会形成一个超大组——像原版一样串行，并行度较低。`neighbor_entity_tick` 也需要此选项开启。
 
 `neighbor_entity_tick`（需要 `atomic_chunk_tick`）把边界实体 AABB 相交的区块合并进同一个 tick 组。任一对相邻区块只要存在 AABB 相交的实体对即被并入——经连通分量传递合并——每个连通分量作为单一单元按原版顺序 tick，因此 worker 不会在其它 worker 正在 tick 边界邻居时修改它。默认 `false`：密集边界区域会串成一组，略微降低并行度。
+
+`race_entity_retry` 把因并发位置排序竞争（TimSort 的 "Comparison method violates its general contract!"——排序进行时其它 worker 移动了实体）而中止的实体 tick 重新 tick 一次。默认开启：中止的 tick 在同一 worker 上重试一次，通常排序已稳定、tick 得以完成而非静默丢弃；重试再次竞争才会丢弃并计入裸命令 `/coroutinemc` 的统计。`false` 恢复旧的竞争即丢弃行为。
 
 ## 注意事项
 

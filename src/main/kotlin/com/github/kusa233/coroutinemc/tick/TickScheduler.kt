@@ -614,6 +614,10 @@ object TickScheduler {
     @JvmStatic
     fun setNeighborEntityTick(value: Boolean) = updateConfig { it.neighborEntityTick = value }
 
+    /** Runtime toggle for race_entity_retry (see [CoroutineConfig.raceEntityRetry]). */
+    @JvmStatic
+    fun setRaceEntityRetry(value: Boolean) = updateConfig { it.raceEntityRetry = value }
+
     private fun updateConfig(mutate: (CoroutineConfig) -> Unit) {
         mutate(currentConfig)
         try {
@@ -654,7 +658,12 @@ object TickScheduler {
 
     private val sortRaces = AtomicLong(0)
 
-    /** Entity ticks dropped so far by the concurrent-sort-race downgrade. */
+    /**
+     * Concurrent position sort races caught so far. With
+     * [CoroutineConfig.raceEntityRetry] on (the default) each raced tick is
+     * retried once; the counter still counts every race occurrence, so a
+     * fast-growing number means many races (retried), not dropped ticks.
+     */
     @JvmStatic
     val sortRaceCount: Long
         get() = sortRaces.get()
@@ -663,7 +672,7 @@ object TickScheduler {
         val races = sortRaces.incrementAndGet()
         if (races % 1000L == 1L) {
             LOGGER.warn(
-                "Dropped {} entity ticks so far: concurrent position sort race (benign, see isConcurrentSortRace)",
+                "Sort-raced {} entity ticks so far (benign; each retried once while race_entity_retry is on — see isConcurrentSortRace)",
                 races
             )
         }
@@ -883,6 +892,25 @@ object TickScheduler {
                             } catch (t: Throwable) {
                                 if (isConcurrentSortRace(t)) {
                                     handleSortRace()
+                                    if (currentConfig.raceEntityRetry) {
+                                        // race_entity_retry: the aborted tick
+                                        // is retried ONCE on this worker — by
+                                        // now the racing neighbour's write has
+                                        // usually landed and the sort settles,
+                                        // so the entity's tick completes instead
+                                        // of being silently dropped. A retry
+                                        // that races again is dropped (and
+                                        // counted) as before.
+                                        try {
+                                            tick.accept(item)
+                                        } catch (t2: Throwable) {
+                                            if (isConcurrentSortRace(t2)) {
+                                                handleSortRace()
+                                            } else {
+                                                failure.compareAndSet(null, t2)
+                                            }
+                                        }
+                                    }
                                 } else {
                                     failure.compareAndSet(null, t)
                                 }
