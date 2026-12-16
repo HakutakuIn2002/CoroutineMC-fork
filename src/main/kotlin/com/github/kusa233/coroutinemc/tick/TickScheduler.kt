@@ -661,6 +661,38 @@ object TickScheduler {
     private const val PHASE_WATCHDOG_NANOS = 2_500_000_000L
 
     /**
+     * ±4 chunk ring around [keys] — the coverage set of the worker snapshots
+     * (chunk map and entity index): worker lookups inside it are served
+     * locally; outside it they take the vanilla main-thread hop.
+     */
+    private fun ringOf(keys: List<Long>): LongOpenHashSet {
+        val positions = LongOpenHashSet()
+        for (key in keys) {
+            val cx = ChunkPos.getX(key)
+            val cz = ChunkPos.getZ(key)
+            for (dx in -4..4) {
+                for (dz in -4..4) {
+                    positions.add(ChunkPos.pack(cx + dx, cz + dz))
+                }
+            }
+        }
+        return positions
+    }
+
+    /**
+     * Captures the entity spatial index for [positions] on the server thread
+     * — the phase's lock-free copy shared by the neighbor merge (early) and
+     * the worker reads (late).
+     */
+    private fun captureEntityIndex(level: ServerLevel, positions: LongOpenHashSet): EntityIndexSnapshot {
+        val manager = (level as ServerLevelAccessor).entityManager
+        return EntityIndexSnapshot.capture(
+            (manager as PersistentEntitySectionManagerAccessor).sectionStorage,
+            positions
+        )
+    }
+
+    /**
      * Partitions [items] into cost-balanced coroutine groups and ticks them
      * concurrently, according to [CoroutineConfig.atomicChunkTick]:
      *
@@ -694,12 +726,23 @@ object TickScheduler {
         // ChunkGrouper/NeighborEntityMerger, decoupled from the deal below),
         // preserving vanilla order within each chunk.
         val grouped = groupByChunk(items, keyOf)
+        // Chunk keys BEFORE any merging: the worker snapshot ring below must
+        // cover EVERY ticking chunk, even ones a merge folds into a root.
+        val originalKeys = ArrayList(grouped.keys)
         val atomicChunks = currentConfig.atomicChunkTick
-        // neighbor_entity_tick pre-deal pass: no-ops for non-entity phases
-        // and single-chunk phases, so it runs unconditionally behind the
-        // config flag.
-        if (currentConfig.neighborEntityTick && atomicChunks) {
-            NeighborEntityMerger.merge(grouped)
+        // neighbor_entity_tick pre-deal pass: no-ops for non-entity phases and
+        // single-chunk phases. The pass probes the phase's own lock-free
+        // entity index, so that index is captured EARLY (from the pre-merge
+        // keys) and reused for the workers below.
+        var mergeIndex: EntityIndexSnapshot? = null
+        var mergeRing: LongOpenHashSet? = null
+        if (currentConfig.neighborEntityTick && atomicChunks && originalKeys.size >= 2) {
+            val mergeLevel = currentServerLevel.get()
+            if (mergeLevel != null) {
+                mergeRing = ringOf(originalKeys)
+                mergeIndex = captureEntityIndex(mergeLevel, mergeRing)
+                NeighborEntityMerger.merge(grouped, items, mergeIndex)
+            }
         }
         val byKey = grouped.byKey
         val keys = grouped.keys
@@ -757,22 +800,15 @@ object TickScheduler {
         // start: the items' chunks plus a ±4 chunk ring (collision, pathing —
         // node evaluation reaches ~2x followRange — and neighbour queries), so
         // almost all worker world reads are served locally by
-        // ServerChunkCacheMixin instead of hopping to this thread.
+        // ServerChunkCacheMixin instead of hopping to this thread. The ring is
+        // computed from the PRE-MERGE keys so merged-in chunks keep their
+        // full coverage.
         val level = currentServerLevel.get()
         val snapshot: Long2ObjectOpenHashMap<LevelChunk>?
         val positions: LongOpenHashSet
         if (level != null) {
             val source = level.chunkSource
-            positions = LongOpenHashSet()
-            for (key in keys) {
-                val cx = ChunkPos.getX(key)
-                val cz = ChunkPos.getZ(key)
-                for (dx in -4..4) {
-                    for (dz in -4..4) {
-                        positions.add(ChunkPos.pack(cx + dx, cz + dz))
-                    }
-                }
-            }
+            positions = mergeRing ?: ringOf(originalKeys)
             val map = Long2ObjectOpenHashMap<LevelChunk>(positions.size)
             for (position in positions) {
                 val chunk = source.getChunkNow(ChunkPos.getX(position), ChunkPos.getZ(position)) ?: continue
@@ -789,13 +825,10 @@ object TickScheduler {
         // EntityIndexSnapshot.capture) so worker reads are lock-free. capture
         // never returns null — an empty index is a real (empty) snapshot, so
         // the read mixin never falls back to the non-thread-safe vanilla path
-        // mid-phase.
+        // mid-phase. The neighbor merge already captured this phase's index
+        // (from the same pre-merge ring); reuse it.
         entityIndexSnapshot = level?.let {
-            val manager = (it as ServerLevelAccessor).entityManager
-            EntityIndexSnapshot.capture(
-                (manager as PersistentEntitySectionManagerAccessor).sectionStorage,
-                positions
-            )
+            mergeIndex ?: captureEntityIndex(it, positions)
         }
 
         val scope = CoroutineScope(SupervisorJob() + dispatcher + CoroutineName("CoroutineMC"))
