@@ -156,7 +156,7 @@ object CoroutineMCCommand {
         source.sendSuccess(
             {
                 Component.literal(
-                    "CoroutineMC: entity tick sort races so far (each retried once while race_entity_retry is on): ${TickScheduler.sortRaceCount}"
+                    "CoroutineMC: entity ticks dropped to sort races so far (a raced tick is retried once while race_entity_retry is on; only a retry that races again — or retry off — is a drop): ${TickScheduler.sortRaceCount}"
                 )
             },
             false

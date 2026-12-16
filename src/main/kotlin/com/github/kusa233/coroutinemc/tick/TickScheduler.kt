@@ -659,10 +659,10 @@ object TickScheduler {
     private val sortRaces = AtomicLong(0)
 
     /**
-     * Concurrent position sort races caught so far. With
-     * [CoroutineConfig.raceEntityRetry] on (the default) each raced tick is
-     * retried once; the counter still counts every race occurrence, so a
-     * fast-growing number means many races (retried), not dropped ticks.
+     * Entity ticks DROPPED to concurrent position sort races. With
+     * [CoroutineConfig.raceEntityRetry] on (the default) a raced tick is
+     * retried first and a recovered retry is not a drop — only a retry that
+     * races again (or a race with retry disabled) reaches this counter.
      */
     @JvmStatic
     val sortRaceCount: Long
@@ -672,7 +672,7 @@ object TickScheduler {
         val races = sortRaces.incrementAndGet()
         if (races % 1000L == 1L) {
             LOGGER.warn(
-                "Sort-raced {} entity ticks so far (benign; each retried once while race_entity_retry is on — see isConcurrentSortRace)",
+                "Dropped {} entity ticks to sort races so far (each retried once while race_entity_retry is on; a counted drop means the retry raced again or retry is off — see isConcurrentSortRace)",
                 races
             )
         }
@@ -891,16 +891,18 @@ object TickScheduler {
                                 tick.accept(item)
                             } catch (t: Throwable) {
                                 if (isConcurrentSortRace(t)) {
-                                    handleSortRace()
                                     if (currentConfig.raceEntityRetry) {
                                         // race_entity_retry: the aborted tick
                                         // is retried ONCE on this worker — by
                                         // now the racing neighbour's write has
                                         // usually landed and the sort settles,
-                                        // so the entity's tick completes instead
-                                        // of being silently dropped. A retry
-                                        // that races again is dropped (and
-                                        // counted) as before.
+                                        // so the entity's tick completes
+                                        // instead of being silently dropped. A
+                                        // RECOVERED retry is not a drop and is
+                                        // not counted; only a retry that races
+                                        // again (or retry disabled below) is a
+                                        // real drop and reaches
+                                        // handleSortRace.
                                         try {
                                             tick.accept(item)
                                         } catch (t2: Throwable) {
@@ -910,6 +912,10 @@ object TickScheduler {
                                                 failure.compareAndSet(null, t2)
                                             }
                                         }
+                                    } else {
+                                        // Retry disabled: the race drops the
+                                        // tick outright.
+                                        handleSortRace()
                                     }
                                 } else {
                                     failure.compareAndSet(null, t)

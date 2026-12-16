@@ -37,7 +37,7 @@ CMC 兼容 [Lithium](https://github.com/caffeinemc/lithium-fabric) 与 [C2ME](ht
 
 `/coroutinemc race_entity_retry <布尔值>` 切换排序竞争降级实体的重 tick（见配置说明）。
 
-裸命令 `/coroutinemc` 显示当前状态，包括并发位置排序竞争的累计次数——`race_entity_retry` 开启（默认）时每次竞争都会重试一次；重试再次竞争才会静默丢弃该 tick（唯一残余的静默丢弃点）。
+裸命令 `/coroutinemc` 显示当前状态，包括被排序竞争丢弃的实体 tick 数——`race_entity_retry` 开启（默认）时被竞争中止的 tick 先重试一次，重试成功不计入；只有重试再次竞争（或关闭重试）才计入丢弃。
 
 ## 配置
 

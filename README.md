@@ -37,7 +37,7 @@ Entities crammed into a 3x3 space, on an Intel Ultra 5 125H; entity-tick time on
 
 `/coroutinemc race_entity_retry <boolean>` toggles re-ticking entities whose tick was aborted by a concurrent sort race (see the config section).
 
-Bare `/coroutinemc` shows the current status, including the number of concurrent position sort races caught so far — each retried once while `race_entity_retry` is on (its default); a retry that races again is the only place a tick can still be silently dropped.
+Bare `/coroutinemc` shows the current status, including the number of entity ticks dropped to concurrent sort races — while `race_entity_retry` is on (its default) a raced tick is retried first and a recovered retry is not counted; only a retry that races again (or retry disabled) is a drop.
 
 ## Config
 
