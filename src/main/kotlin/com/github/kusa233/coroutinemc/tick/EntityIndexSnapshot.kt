@@ -115,10 +115,26 @@ class EntityIndexSnapshot private constructor(
     }
 
     fun forEachAccessibleNonEmptySection(box: AABB, consumer: AbortableIterationConsumer<EntitySection<Entity>>): Continuation {
+        // Degraded-lithium backstop (see lithiumGroupGuard): lithium's
+        // section consumers lazily CREATE group buckets on the shared
+        // section copies — a COLD key is a WRITE to the fastutil group map,
+        // and two workers first-touching the same (section, group) corrupt
+        // it (ArrayIndexOutOfBoundsException from
+        // Reference2ReferenceArrayMap.put, "Index N out of bounds for length
+        // 0" — the production crash). With the capture warm-up alive every
+        // real query is a pure read and the consumer runs unsynchronized;
+        // the monitor is only taken when lithium is present but its warm-up
+        // could not be built (degraded mode: correct over fast).
+        val guard = lithiumGroupGuard
         val completed = forEachIntersecting(box) { entry ->
             val section = entry.section
             if (section.isEmpty || !section.status.isAccessible) return@forEachIntersecting true
-            !consumer.accept(section).shouldAbort()
+            val continuation = if (guard) {
+                synchronized(section) { consumer.accept(section) }
+            } else {
+                consumer.accept(section)
+            }
+            !continuation.shouldAbort()
         }
         return if (completed) Continuation.CONTINUE else Continuation.ABORT
     }
@@ -174,17 +190,66 @@ class EntityIndexSnapshot private constructor(
          * warm-up exists to prevent. The invariant is: class in set ⇔ every
          * section of THIS snapshot has a real warmed bucket for it.
          */
+        /**
+         * True when consumers of section copies must be serialized: lithium
+         * is present (its group lookup writes lazily into shared copies) but
+         * the warm-up could not be built, so group buckets are COLD for the
+         * workers. Without lithium there is no such write; with a working
+         * warm-up every bucket is pre-populated before the phase starts, so
+         * consumers are safe unsynchronized in both cases.
+         */
+        private val lithiumGroupGuard by lazy {
+            lithiumGroupsPresent && lithiumWarmer == null
+        }
+
+        private val lithiumGroupsPresent by lazy {
+            try {
+                EntitySection::class.java.getDeclaredField("storage").apply { isAccessible = true }
+                    .type.methods.any { it.name == "lithium\$getAllOfGroupType" }
+            } catch (_: Throwable) { false }
+        }
+
         /** Lithium's entity-class-group buckets, pre-warmed per section copy. */
         private val lithiumWarmer by lazy {
             try {
                 val field = EntitySection::class.java.getDeclaredField("storage").apply { isAccessible = true }
                 val method = field.type.methods.firstOrNull { it.name == "lithium\$getAllOfGroupType" && it.parameterCount == 1 }
-                val values = method?.parameterTypes?.get(0)?.enumConstants
-                if (method != null && values != null) {
-                    @Suppress("UNCHECKED_CAST")
-                    Warmer(field, MethodHandles.lookup().unreflect(method), values as Array<Any?>)
+                val groups = method?.parameterTypes?.get(0)?.let(::collectLithiumGroupConstants)
+                if (method != null && !groups.isNullOrEmpty()) {
+                    Warmer(field, MethodHandles.lookup().unreflect(method), groups)
                 } else null
             } catch (_: Throwable) { null }
+        }
+
+        /**
+         * EntityClassGroup is a PLAIN class: its instances live as
+         * static-final constants on dedicated holder classes, NOT as enum
+         * constants. The original enumConstants-based warm-up always
+         * returned null, so the warmer never ran and every section copy's
+         * group map was cold for the workers — the exact concurrent
+         * Reference2ReferenceArrayMap.put corruption that
+         * ClassInstanceMultiMapMixin's lithium guard now backstops. The
+         * holder list is best-effort: a future holder's unknown groups stay
+         * cold and take the guarded slow path.
+         */
+        private fun collectLithiumGroupConstants(groupClass: Class<*>): Array<Any?>? {
+            val holders = listOf(
+                "net.caffeinemc.mods.lithium.common.entity.movement.CollisionEntityClassGroups",
+                "net.caffeinemc.mods.lithium.common.entity.projectile.ProjectileEntityClassGroups",
+                "net.caffeinemc.mods.lithium.common.entity.pushable.PushableEntityClassGroup",
+            )
+            val groups = ArrayList<Any?>()
+            for (holderName in holders) {
+                try {
+                    for (f in Class.forName(holderName).declaredFields) {
+                        if (java.lang.reflect.Modifier.isStatic(f.modifiers) && f.type == groupClass) {
+                            f.isAccessible = true
+                            f.get(null)?.let { groups.add(it) }
+                        }
+                    }
+                } catch (_: Throwable) { /* holder absent in this lithium version */ }
+            }
+            return if (groups.isEmpty()) null else groups.toTypedArray()
         }
 
         private class Warmer(
