@@ -23,7 +23,7 @@ Entities crammed into a 3x3 space, on an Intel Ultra 5 125H; entity-tick time on
 | Villagers | Vanilla 9.2ms / CMC 7ms | Vanilla 42.1ms / CMC 8.4ms* |
 | Pigs | N/A | Vanilla 23.5ms / CMC 7.6ms |
 
-\* measured with `atomic_chunk_tick: false` (dense chunks split across groups — see the config section). In the default `true` mode a dense pile serializes per chunk, closer to 22.4ms, in exchange for vanilla-exact intra-chunk ordering.
+\* measured with `atomic_chunk_tick: false` (dense chunks split across groups — see the config section). With `true` a dense pile serializes per chunk, closer to 22.4ms, in exchange for vanilla-exact intra-chunk ordering.
 
 ## Commands
 
@@ -49,7 +49,7 @@ Bare `/coroutinemc` shows the current status, including the number of entity tic
 
 `async_block_entities` toggles async block entity ticking; default off: block entities routinely share mutable state across chunks (Create / Mekanism / AE2 networks, hopper chains) which CMC does not protect.
 
-`atomic_chunk_tick` controls whether one chunk's entities always tick in one group. Default `true` (recommended): same-chunk interactions (pushes, breeding, same-tile inventories) keep vanilla order, and a dense chunk (mob farm, item pile) becomes one oversized group — serialized like vanilla, less parallel. `false` splits dense chunks across groups (count-balanced) so every worker stays busy, at the cost of intra-chunk ordering: entities in the same chunk tick concurrently, their interaction order is no longer vanilla, and a worker can observe a neighbour's half-updated state mid-tick. Choose `false` only for farms where throughput matters more than ordering.
+`atomic_chunk_tick` controls whether one chunk's entities always tick in one group. Default `false`: dense chunks are split across groups (count-balanced) so every worker stays busy, at the cost of intra-chunk ordering — entities in the same chunk tick concurrently, their interaction order is no longer vanilla, and a worker can observe a neighbour's half-updated state mid-tick; prefer this for farms where throughput matters more than ordering. `true` (recommended for correctness): same-chunk interactions (pushes, breeding, same-tile inventories) keep vanilla order, and a dense chunk (mob farm, item pile) becomes one oversized group — serialized like vanilla, less parallel. `neighbor_entity_tick` also requires this option.
 
 `neighbor_entity_tick` (requires `atomic_chunk_tick`) merges chunks whose border entities' AABBs intersect into ONE tick group. Every pair of adjacent chunks sharing an intersecting entity pair is unioned — transitively, via connected components — and each resulting component ticks as a single unit, in vanilla order, so a worker never mutates a border neighbour while another worker is ticking it. Default `false`: dense border areas serialize into one group, slightly reducing parallelism.
 

@@ -43,12 +43,12 @@ import java.util.function.ToLongFunction
  * Every vanilla tick phase that we parallelize (entity ticks, block entity
  * ticks) funnels through [runGrouped]:
  *
- *  1. Items are grouped by their chunk key. With the default
+ *  1. Items are grouped by their chunk key. With
  *     [CoroutineConfig.atomicChunkTick] = true a chunk is an ATOMIC work
  *     unit — every item of a chunk lands in the same group and keeps its
  *     original vanilla order (interactions inside one chunk — pushes,
  *     breeding, pathing starts — stay sequential), and a chunk heavier than
- *     one group's share simply becomes an oversized group. With
+ *     one group's share simply becomes an oversized group. With the default
  *     atomicChunkTick = false dense chunks are split across groups for
  *     maximum worker utilization at the cost of intra-chunk ordering (see
  *     runGrouped's KDoc for the full trade-off).

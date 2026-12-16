@@ -35,16 +35,16 @@ class CoroutineConfig(
      */
     var asyncBlockEntities: Boolean,
     /**
-     * Chunk-atomic grouping (default, recommended): every entity of a chunk
-     * ticks in one group, keeping vanilla order for same-chunk interactions
-     * (pushes, breeding, inventories). A dense chunk becomes one oversized
-     * group — serialized like vanilla, less parallel.
+     * Controls whether one chunk's entities always tick in one group.
+     * `true` (recommended): same-chunk interactions (pushes, breeding,
+     * inventories) keep vanilla order, but a dense chunk becomes one
+     * oversized group — serialized like vanilla, less parallel.
      *
-     * `false` splits dense chunks across groups (count-balanced): every
-     * worker stays busy, but entities in the SAME chunk then tick
+     * DEFAULT `false`: dense chunks are split across groups (count-balanced)
+     * so every worker stays busy; entities in the SAME chunk then tick
      * concurrently — their interaction order is no longer vanilla, and a
-     * worker can observe a neighbour's half-updated state mid-tick. Only
-     * choose this for farms where throughput matters more than intra-chunk
+     * worker can observe a neighbour's half-updated state mid-tick. Prefer
+     * this for farms where throughput matters more than intra-chunk
      * ordering.
      */
     var atomicChunkTick: Boolean,
@@ -126,7 +126,7 @@ class CoroutineConfig(
                 // async_* keys, falling back to the old tick_* keys if present.
                 root.optBool("async_entities", root.optBool("tick_entities", true)),
                 root.optBool("async_block_entities", root.optBool("tick_block_entities", false)),
-                root.optBool("atomic_chunk_tick", true),
+                root.optBool("atomic_chunk_tick", false),
                 root.optBool("neighbor_entity_tick", false)
             )
         }
