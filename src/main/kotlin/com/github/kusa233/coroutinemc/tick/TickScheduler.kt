@@ -503,13 +503,25 @@ object TickScheduler {
             return call.call()
         }
         val future = java.util.concurrent.CompletableFuture<T>()
+        val caller = Thread.currentThread()
         serverTasks.add(ServerTask {
             try {
                 future.complete(call.call())
             } catch (t: Throwable) {
                 future.completeExceptionally(t)
+            } finally {
+                // Event-driven wakeup: the worker is parked below waiting for
+                // this future, and a timed park can oversleep massively (the
+                // OS timer quantum dwarfs the nominal 50us — measured avg
+                // 1.9ms on Windows, spikes to tens of ms). Hand it the permit
+                // so it returns immediately.
+                LockSupport.unpark(caller)
             }
         })
+        // Same on the barrier side: the server thread may be mid-heartbeat-park
+        // — hand it a permit so it wakes NOW and pumps this task instead of
+        // sleeping the rest of its quantum.
+        serverThread?.let(LockSupport::unpark)
         while (!future.isDone) {
             LockSupport.parkNanos(50_000L)
         }
@@ -879,18 +891,32 @@ object TickScheduler {
                     } finally {
                         workerPhaseSeed.set(null)
                         inGroupedTickLocal.set(false)
-                        done.incrementAndGet()
+                        if (done.incrementAndGet() == total) {
+                            // Event-driven wakeup: the last group to finish
+                            // hands the barrier a permit so its heartbeat park
+                            // returns immediately — the phase end is noticed
+                            // now, not at the next timer slice (a timed park
+                            // can oversleep massively: the OS timer quantum
+                            // dwarfs the nominal 50us — measured avg 1.9ms on
+                            // Windows, spikes to tens of ms).
+                            serverThread?.let(LockSupport::unpark)
+                        }
                     }
                 }
             }
             // Vanilla's own recipe for blocking the main thread mid-tick (see
             // ServerChunkCache.getChunk): keep polling the per-level chunk
             // executors until all tick groups have finished, so the getChunk()
-            // hops from the worker threads keep getting served. Parking for
-            // 50us between rounds keeps the barrier responsive without
-            // burning a core; the watchdog below turns a phase that can never
-            // complete into a stack dump + tick failure instead of a silent
-            // infinite spin.
+            // hops from the worker threads keep getting served. The 50us park
+            // between rounds is only the pump heartbeat for chunk-executor
+            // tasks — the two waits that decide latency (phase completion,
+            // round-trip arrivals) are EVENT-DRIVEN: the last group to finish
+            // and every runOnServerThreadAndCall submission hand this thread
+            // a permit (LockSupport.unpark), which breaks the park instantly
+            // instead of letting it oversleep its quantum (timed parks
+            // measured ~40x their nominal duration on some OS timers).
+            // The watchdog below turns a phase that can never complete into a
+            // stack dump + tick failure instead of a silent infinite spin.
             if (sources.isEmpty()) {
                 // No server-tick context (defensive): plain wait. The loop
                 // MUST also stop on the watchdog — a fired watchdog that only
