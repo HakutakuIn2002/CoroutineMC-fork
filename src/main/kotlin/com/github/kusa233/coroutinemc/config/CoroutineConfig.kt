@@ -47,7 +47,18 @@ class CoroutineConfig(
      * choose this for farms where throughput matters more than intra-chunk
      * ordering.
      */
-    var atomicChunkTick: Boolean
+    var atomicChunkTick: Boolean,
+    /**
+     * Only effective with [atomicChunkTick] = true. Entities near a chunk
+     * boundary whose AABBs intersect are unioned into ONE group (connected
+     * components over chunk-border adjacency), so a worker never touches a
+     * border neighbour in another group mid-tick — the interaction class
+     * behind the rc9 effect-map/combat-tracker and rc10 game-event crashes.
+     * Entities not at a border, or not intersecting, keep the plain
+     * per-chunk grouping. DEFAULT OFF: merged chunks tick sequentially in
+     * one group, slightly reducing parallelism in dense border areas.
+     */
+    var neighborEntityTick: Boolean
 ) {
     fun typeKey(): String = when (type) {
         CoroutineType.MAIN -> "main"
@@ -62,6 +73,7 @@ class CoroutineConfig(
         obj.addProperty("async_entities", asyncEntities)
         obj.addProperty("async_block_entities", asyncBlockEntities)
         obj.addProperty("atomic_chunk_tick", atomicChunkTick)
+        obj.addProperty("neighbor_entity_tick", neighborEntityTick)
         return obj
     }
 
@@ -114,7 +126,8 @@ class CoroutineConfig(
                 // async_* keys, falling back to the old tick_* keys if present.
                 root.optBool("async_entities", root.optBool("tick_entities", true)),
                 root.optBool("async_block_entities", root.optBool("tick_block_entities", false)),
-                root.optBool("atomic_chunk_tick", true)
+                root.optBool("atomic_chunk_tick", true),
+                root.optBool("neighbor_entity_tick", false)
             )
         }
 

@@ -2,6 +2,8 @@ package com.github.kusa233.coroutinemc.tick
 
 import com.github.kusa233.coroutinemc.config.CoroutineConfig
 import com.github.kusa233.coroutinemc.config.CoroutineType
+import com.github.kusa233.coroutinemc.mixin.PersistentEntitySectionManagerAccessor
+import com.github.kusa233.coroutinemc.mixin.ServerLevelAccessor
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
@@ -18,6 +20,7 @@ import net.minecraft.util.RandomSource
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.LevelChunk
+import net.minecraft.world.level.entity.EntityTickList
 import net.minecraft.world.level.material.FluidState
 import net.minecraft.world.level.material.Fluids
 import org.apache.logging.log4j.LogManager
@@ -80,7 +83,7 @@ object TickScheduler {
 
     /**
      * Guards vanilla collections that are mutated from tick worker threads
-     * while the server thread is in the barrier (e.g. [net.minecraft.world.level.entity.EntityTickList]
+     * while the server thread is in the barrier (e.g. [EntityTickList]
      * and Level's block entity ticker lists). Never held while ticking.
      *
      * CONSTRAINT — code inside a LOCK critical section must never call
@@ -592,6 +595,13 @@ object TickScheduler {
     @JvmStatic
     fun setBlockEntitiesAsync(value: Boolean) = updateConfig { it.asyncBlockEntities = value }
 
+    /**
+     * Runtime toggle for neighbor_entity_tick (effective only while
+     * atomic_chunk_tick is on — see [CoroutineConfig.neighborEntityTick]).
+     */
+    @JvmStatic
+    fun setNeighborEntityTick(value: Boolean) = updateConfig { it.neighborEntityTick = value }
+
     private fun updateConfig(mutate: (CoroutineConfig) -> Unit) {
         mutate(currentConfig)
         try {
@@ -680,23 +690,19 @@ object TickScheduler {
     fun <T> runGrouped(items: List<T>, keyOf: ToLongFunction<T>, tick: Consumer<T>) {
         if (items.isEmpty()) return
         val count = groupCount
-        // Group the items by their chunk key, preserving vanilla order
-        // within each chunk.
-        val byKey = Long2ObjectOpenHashMap<ArrayList<T>>()
-        val keys = ArrayList<Long>()
-        for (item in items) {
-            val key = keyOf.applyAsLong(item)
-            val list = byKey.get(key)
-            if (list == null) {
-                val fresh = ArrayList<T>()
-                byKey.put(key, fresh)
-                keys.add(key)
-                fresh.add(item)
-            } else {
-                list.add(item)
-            }
-        }
+        // Group the items by their chunk key (grouping policy lives in
+        // ChunkGrouper/NeighborEntityMerger, decoupled from the deal below),
+        // preserving vanilla order within each chunk.
+        val grouped = groupByChunk(items, keyOf)
         val atomicChunks = currentConfig.atomicChunkTick
+        // neighbor_entity_tick pre-deal pass: no-ops for non-entity phases
+        // and single-chunk phases, so it runs unconditionally behind the
+        // config flag.
+        if (currentConfig.neighborEntityTick && atomicChunks) {
+            NeighborEntityMerger.merge(grouped)
+        }
+        val byKey = grouped.byKey
+        val keys = grouped.keys
         @Suppress("UNCHECKED_CAST")
         val buckets = Array(count) { ArrayList<T>() }
         val sizes = IntArray(count)
@@ -785,9 +791,9 @@ object TickScheduler {
         // the read mixin never falls back to the non-thread-safe vanilla path
         // mid-phase.
         entityIndexSnapshot = level?.let {
-            val manager = (it as com.github.kusa233.coroutinemc.mixin.ServerLevelAccessor).entityManager
+            val manager = (it as ServerLevelAccessor).entityManager
             EntityIndexSnapshot.capture(
-                (manager as com.github.kusa233.coroutinemc.mixin.PersistentEntitySectionManagerAccessor).sectionStorage,
+                (manager as PersistentEntitySectionManagerAccessor).sectionStorage,
                 positions
             )
         }

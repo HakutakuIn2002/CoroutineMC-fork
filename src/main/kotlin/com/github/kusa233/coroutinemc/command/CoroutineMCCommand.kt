@@ -20,6 +20,8 @@ import net.minecraft.server.permissions.PermissionLevel
  * /coroutinemc enabled <true|false>              master switch (false = all vanilla)
  * /coroutinemc entities <true|false>             async entity ticking
  * /coroutinemc block_entities <true|false>       async block entity ticking
+ * /coroutinemc neighbor_entity_tick <true|false> merge border-intersecting entities
+ *                                                into one group (needs atomic_chunk_tick)
  * ```
  *
  * Every change takes effect immediately (the mixin gates are re-evaluated on
@@ -59,6 +61,14 @@ object CoroutineMCCommand {
                                 }
                             )
                     )
+                    .then(
+                        Commands.literal("neighbor_entity_tick")
+                            .then(
+                                Commands.argument("value", BoolArgumentType.bool()).executes { context ->
+                                    toggle(context, "neighbor_entity_tick", TickScheduler::setNeighborEntityTick)
+                                }
+                            )
+                    )
             )
         }
     }
@@ -92,12 +102,15 @@ object CoroutineMCCommand {
     private fun status(source: CommandSourceStack): Int {
         val config = TickScheduler.config
         val groups = TickScheduler.groupCount
-        val grouping = if (config.atomicChunkTick) {
-            // Whole-chunk greedy deal, weighted by entity count.
-            "chunk-atomic, weight-balanced"
-        } else {
-            // Chunks exceeding one group's share are split round-robin.
-            "count-balanced, chunks splittable"
+        val grouping = when {
+            config.atomicChunkTick && config.neighborEntityTick ->
+                "chunk-atomic + border-intersection merge, weight-balanced"
+            config.atomicChunkTick ->
+                // Whole-chunk greedy deal, weighted by entity count.
+                "chunk-atomic, weight-balanced"
+            else ->
+                // Chunks exceeding one group's share are split round-robin.
+                "count-balanced, chunks splittable"
         }
         source.sendSuccess(
             {
@@ -120,7 +133,8 @@ object CoroutineMCCommand {
                     // working scheduler as disabled. The config view plus the
                     // settle-window note is the honest status.
                     "CoroutineMC: async flags: entities=${config.asyncEntities}, " +
-                        "block_entities=${config.asyncBlockEntities}" +
+                        "block_entities=${config.asyncBlockEntities}, " +
+                        "neighbor_entity_tick=${config.neighborEntityTick}" +
                         if (config.enabled && config.type != CoroutineType.MAIN) {
                             " (engages once each level passes its 200-tick settle window)"
                         } else {
